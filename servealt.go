@@ -179,17 +179,25 @@ const maxSocketPath = 103
 // stays behind the tailnet gate on the TCP listener.
 func windowRoutesOnly(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		p := r.URL.Path
-		ok := p == "/" || p == "/v1/focus" || p == "/v1/sibling" || p == "/v1/rigs"
-		for _, prefix := range []string{"/v1/comments/", "/v1/show/", "/v1/surface/", "/v1/baseline/"} {
-			ok = ok || strings.HasPrefix(p, prefix)
-		}
-		if !ok {
+		if !windowRoute(r.URL.Path) {
 			http.NotFound(rw, r)
 			return
 		}
 		h.ServeHTTP(rw, r)
 	})
+}
+
+// windowRoute reports whether p is one of the web window's own routes.
+func windowRoute(p string) bool {
+	if p == "/" || p == "/v1/focus" || p == "/v1/sibling" || p == "/v1/rigs" {
+		return true
+	}
+	for _, prefix := range []string{"/v1/comments/", "/v1/show/", "/v1/surface/", "/v1/baseline/"} {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // altProxy shows the alternate's window under /alt/ on the live serve's
@@ -263,9 +271,11 @@ func portOf(addr string) string {
 }
 
 // altWhere tells whoever started an alternate where to open it: under the
-// live window's origin, by this host's name, since a browser elsewhere on the
-// tailnet can't reach the alternate's own port or a loopback forward of the
-// live one. The alternate's own --listen port is for checks on this host.
+// live window's origin, since a browser elsewhere on the tailnet can't reach
+// the alternate's own port. The live window may be reached through an https
+// name that only tailscale serve knows, so the first way in is the window's
+// own dev pill; the tailnet address is there for a browser that has neither.
+// The alternate's own --listen port is for checks on this host.
 func altWhere() string {
 	rec, ok := sibling(false)
 	if !ok {
@@ -274,7 +284,7 @@ func altWhere() string {
 	_, port, err := net.SplitHostPort(rec.Addr)
 	host, herr := os.Hostname()
 	if err != nil || herr != nil {
-		return fmt.Sprintf("rig serve: open this build at the live window's /alt/ (%s)", rec.Addr)
+		return fmt.Sprintf("rig serve: open this build from the live window's dev pill, or its /alt/ (%s)", rec.Addr)
 	}
-	return fmt.Sprintf("rig serve: open this build through the live window at http://%s:%s%s/", strings.SplitN(host, ".", 2)[0], port, altPrefix)
+	return fmt.Sprintf("rig serve: open this build from the live window's dev pill, or at its /alt/ (http://%s:%s%s/)", strings.SplitN(host, ".", 2)[0], port, altPrefix)
 }

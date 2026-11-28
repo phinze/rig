@@ -117,12 +117,12 @@ func (s *serveStatus) status() mux.ProgramStatus {
 }
 
 func runServe(args []string) error {
-	listen, icon := "", ""
+	listen, icon, front := "", "", ""
 	alt := false
 	var allow []string
 	for i := 0; i < len(args); i++ {
 		name, val, hasVal := strings.Cut(args[i], "=")
-		if !hasVal && (name == "--listen" || name == "--allow" || name == "--icon") {
+		if !hasVal && (name == "--listen" || name == "--allow" || name == "--icon" || name == "--front") {
 			if i+1 >= len(args) {
 				return fmt.Errorf("rig serve: %s needs a value", name)
 			}
@@ -136,10 +136,12 @@ func runServe(args []string) error {
 			allow = append(allow, val)
 		case "--icon":
 			icon = val
+		case "--front":
+			front = val
 		case "--alt":
 			alt = true
 		default:
-			return fmt.Errorf("usage: rig serve --allow LOGIN|NODE|tag:TAG [--allow ...] [--listen ADDR] [--icon GLYPH] [--alt]")
+			return fmt.Errorf("usage: rig serve --allow LOGIN|NODE|tag:TAG [--allow ...] [--listen ADDR] [--front SOCKET] [--icon GLYPH] [--alt]")
 		}
 	}
 	if len(allow) == 0 {
@@ -193,6 +195,14 @@ func runServe(args []string) error {
 		}
 		defer closeSock()
 		sock = path
+	}
+	if front != "" {
+		closeFront, err := serveFront(ctx, front, h, g)
+		if err != nil {
+			return fmt.Errorf("rig serve: --front: %w", err)
+		}
+		defer closeFront()
+		fmt.Fprintf(os.Stderr, "rig serve: answering the window for tailscale serve on %s\n", front)
 	}
 	withdraw, err := registerServe(alt, ln.Addr().String(), sock)
 	if err != nil {
