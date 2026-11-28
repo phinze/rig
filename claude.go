@@ -463,20 +463,33 @@ func claudeRigSettingsPath(basedir string) string {
 // the message looks delivered and isn't.
 const claudeRigSettings = "{\n  \"crossSessionInbound\": \"accept\"\n}\n"
 
-// ensureClaudeRigSettings writes the settings file when it's missing or
-// stale. Callers warn and continue: a failed write must not block the launch,
-// but it has to be visible — an unwritable file here is exactly the
+// ensureClaudeRigSettings makes sure the settings file says
+// crossSessionInbound: accept, writing it when it's missing or says
+// otherwise. Anything else in the file (hooks a rig was given by hand) is
+// kept: the file is the rig's own Claude settings, and rig only owns the one
+// key. Callers warn and continue: a failed write must not block the launch,
+// but it has to be visible, since an unwritable file here is exactly the
 // silently-dead messaging the launch flags exist to prevent.
 func ensureClaudeRigSettings(basedir string) {
 	path := claudeRigSettingsPath(basedir)
-	if body, err := os.ReadFile(path); err == nil && string(body) == claudeRigSettings {
-		return
+	body := []byte(claudeRigSettings)
+	if raw, err := os.ReadFile(path); err == nil {
+		var settings map[string]any
+		if json.Unmarshal(raw, &settings) == nil && settings != nil {
+			if settings["crossSessionInbound"] == "accept" {
+				return
+			}
+			settings["crossSessionInbound"] = "accept"
+			if merged, err := json.MarshalIndent(settings, "", "  "); err == nil {
+				body = append(merged, '\n')
+			}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "rig: warning: claude messaging settings: %v\n", err)
 		return
 	}
-	if err := os.WriteFile(path, []byte(claudeRigSettings), 0o644); err != nil {
+	if err := os.WriteFile(path, body, 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "rig: warning: claude messaging settings: %v\n", err)
 	}
 }

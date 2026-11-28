@@ -77,6 +77,8 @@ func main() {
 		err = runAck(args)
 	case "answer":
 		err = runAnswer(args)
+	case "gates":
+		err = runGates(args)
 	case "messages":
 		err = runMessages(args)
 	case "review":

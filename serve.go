@@ -276,6 +276,7 @@ func buildServeDoc(home string, backends []mux.Backend) serveDoc {
 		cache := loadRadarCache()
 		statuses := rigStatuses(rigs, home, now)
 		applyPanes(statuses, panes, now)
+		applyGates(statuses) // one recto call for the whole board
 		for _, s := range statuses {
 			e, looked := cache[s.Slug]
 			s.PRs = e.PRs

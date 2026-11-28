@@ -152,7 +152,7 @@ func TestADiffCommentIsStampedWhenMade(t *testing.T) {
 	if len(saved) != 1 || stampChange(saved[0].Anchor.Stamp) != "kxyzabcd" {
 		t.Fatalf("the stamp is kept with the comment: %+v", saved)
 	}
-	if msg := commentMessage(saved); !strings.Contains(msg, "(lines in change kxyzabcd)") {
+	if msg := commentMessage(saved, nil); !strings.Contains(msg, "(lines in change kxyzabcd)") {
 		t.Fatalf("the agent hears which change: %s", msg)
 	}
 	tour, _ := addComment(basedir, commentAnchor{Kind: "tour", Section: "Why", Label: "tour"}, "", "hm", "")

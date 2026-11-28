@@ -290,6 +290,19 @@ type rigStatus struct {
 	// the boards that list panes (see applyAgentStatuses). Agent stays the
 	// working/idle answer for readers that only want that.
 	AgentStatus *agentStatus `json:"agent_status,omitempty"`
+	// Gates is the rig's open asks and to-dos for Paul, from its Recto pages
+	// less the answers its comment log holds (see applyGates), and OpenGates
+	// their count. GatesError says Recto couldn't be asked, so an empty list
+	// isn't mistaken for nothing waiting.
+	// DroppedGates is asks that left its pages without an answer and without
+	// the rig saying it withdrew them. GatesRead says this host read gates
+	// for the row; a row without it (gates couldn't be read, or a host too
+	// old to know them) means unknown, not empty.
+	Gates        []rigGate `json:"gates,omitempty"`
+	OpenGates    int       `json:"open_gates,omitempty"`
+	DroppedGates []rigGate `json:"dropped_gates,omitempty"`
+	GatesRead    bool      `json:"gates_read,omitempty"`
+	GatesError   string    `json:"gates_error,omitempty"`
 
 	// Disposition is parkedDisposition's vocabulary ("waiting", "approved",
 	// ...) computed over every rig, not just parked ones: it is the "what does
@@ -604,7 +617,7 @@ func applyEmptySeats(statuses []rigStatus, empty map[sessionKey]bool) {
 func boardStatuses(rigs []rigInfo, home string, now time.Time) []rigStatus {
 	var statuses []rigStatus
 	var wg sync.WaitGroup
-	wg.Go(func() { statuses = rigStatuses(rigs, home, now) })
+	wg.Go(func() { statuses = rigStatuses(rigs, home, now); applyGates(statuses) })
 	_, panes := boardListing(localBackends())
 	wg.Wait()
 	applyPanes(statuses, panes, now)
@@ -633,10 +646,25 @@ func agentMarker(s rigStatus) string {
 	}
 	// An agent waiting on Paul says so; working and idle read the same either
 	// way. A blocked agent names what it's blocked on when it said.
-	if as := s.AgentStatus; as != nil && (as.State == "blocked" || as.State == "done") {
-		if as.State == "blocked" && as.Kind != "" {
+	// A modal prompt only the pane can answer comes first; then the asks on
+	// its pages, which say more than "done" about what it wants.
+	if as := s.AgentStatus; as != nil && as.State == "blocked" {
+		if as.Kind != "" {
 			return "blocked:" + as.Kind
 		}
+		return as.State
+	}
+	// When gates couldn't be read, "done" would claim nothing waits.
+	if s.GatesError != "" && !s.GatesRead {
+		return "asks:?"
+	}
+	if s.OpenGates > 0 {
+		return fmt.Sprintf("asks:%d", s.OpenGates)
+	}
+	if len(s.DroppedGates) > 0 {
+		return fmt.Sprintf("dropped:%d", len(s.DroppedGates))
+	}
+	if as := s.AgentStatus; as != nil && as.State == "done" {
 		return as.State
 	}
 	return s.Agent

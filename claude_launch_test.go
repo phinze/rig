@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -55,6 +57,30 @@ func TestClaudeLaunchLine(t *testing.T) {
 	info2, _ := os.Stat(path)
 	if !info1.ModTime().Equal(info2.ModTime()) {
 		t.Error("identical settings were rewritten")
+	}
+}
+
+func TestRigSettingsKeepWhatElseTheFileSays(t *testing.T) {
+	dir := t.TempDir()
+	path := claudeRigSettingsPath(dir)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	hooks := `{"crossSessionInbound": "refuse", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "rig gates --rex"}]}]}}`
+	os.WriteFile(path, []byte(hooks), 0o644)
+	ensureClaudeRigSettings(dir)
+	raw, _ := os.ReadFile(path)
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["crossSessionInbound"] != "accept" || got["hooks"] == nil {
+		t.Errorf("settings became %s, want inbound accepted and the hooks kept", raw)
+	}
+	// A file that already accepts is left alone, whatever else it holds.
+	before, _ := os.Stat(path)
+	ensureClaudeRigSettings(dir)
+	after, _ := os.Stat(path)
+	if !before.ModTime().Equal(after.ModTime()) {
+		t.Error("a settings file that already accepts was rewritten")
 	}
 }
 

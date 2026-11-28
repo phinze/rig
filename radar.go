@@ -535,7 +535,7 @@ func radarScanNow(home string) radarScanMsg {
 	// batch of CLI calls, so they overlap rather than queue.
 	var statuses []rigStatus
 	var wg sync.WaitGroup
-	wg.Go(func() { statuses = rigStatuses(rigs, home, time.Now()) })
+	wg.Go(func() { statuses = rigStatuses(rigs, home, time.Now()); applyGates(statuses) })
 	sessions, panes := boardListing(localBackends())
 	wg.Wait()
 	agents := applyPanes(statuses, panes, time.Now())

@@ -33,10 +33,10 @@ import (
 // processes, so each append takes a lock, the same as the message log.
 //
 // Answers to asks live in this log too, anchored to the ask's mark
-// ({kind: "ask", section: mark}). The first delivered answer settles the ask;
-// later answers from any surface are refused with what settled it. Answers
-// given outside the window (in the rig's pane, or relayed by another rig)
-// enter through `rig answer`, so every surface reads one record of decisions.
+// ({kind: "ask", section: mark}), and the log is the record of what was
+// decided (see decisions.go). Answers given outside the window (in the rig's
+// pane, or relayed by another rig) enter through `rig answer`, so every
+// surface reads one record of decisions.
 
 // commentStates, in the order a request moves through them.
 const (
@@ -152,6 +152,9 @@ type commentEvent struct {
 	Error  string         `json:"error,omitempty"` // send that failed
 	Via    string         `json:"via,omitempty"`   // an ask's answer: where it was given
 	From   string         `json:"from,omitempty"`  // a relayed answer: the rig that relayed it
+	// Supersedes, on a settle, is the answer this one replaced: Paul changed
+	// his mind.
+	Supersedes string `json:"supersedes,omitempty"`
 }
 
 // rigComment is one comment folded to where it stands now.
@@ -165,8 +168,10 @@ type rigComment struct {
 	Via     string        `json:"via,omitempty"`
 	From    string        `json:"from,omitempty"`
 	Settled bool          `json:"settled,omitempty"` // the answer that decided its ask
-	At      time.Time     `json:"at"`
-	Updated time.Time     `json:"updated"`
+	// Supersedes is the earlier answer a settled one replaced.
+	Supersedes string    `json:"supersedes,omitempty"`
+	At         time.Time `json:"at"`
+	Updated    time.Time `json:"updated"`
 }
 
 func commentsPath(basedir string) string {
@@ -225,7 +230,7 @@ func readComments(basedir string) []rigComment {
 			})
 		case "settle":
 			if i, ok := index[ev.ID]; ok {
-				out[i].Settled = true
+				out[i].Settled, out[i].Supersedes = true, ev.Supersedes
 			}
 		case "send":
 			for _, id := range ev.IDs {
@@ -273,28 +278,6 @@ func newCommentID(existing []rigComment) (string, error) {
 	return "", fmt.Errorf("couldn't find a free comment id")
 }
 
-// settledAnswer returns the comment that settled the ask at section, or nil.
-func settledAnswer(cs []rigComment, section string) *rigComment {
-	for i := range cs {
-		c := &cs[i]
-		if c.Settled && c.Anchor.Kind == "ask" && c.Anchor.Section == section {
-			return c
-		}
-	}
-	return nil
-}
-
-// settledError tells a late caller how an ask was already settled, so they
-// see the existing decision instead of recording a second one.
-func settledError(c *rigComment) error {
-	ask := strings.TrimPrefix(c.Anchor.Label, "Ask ")
-	if i := strings.Index(ask, ":"); i > 0 {
-		ask = ask[:i]
-	}
-	return fmt.Errorf("ask %s is already settled: %q %s at %s", ask,
-		strings.TrimPrefix(c.Body, "Choice: "), viaPhrase(c.Via, c.From), c.At.Local().Format("Mon 15:04"))
-}
-
 func viaPhrase(via, from string) string {
 	switch via {
 	case viaPane:
@@ -308,7 +291,8 @@ func viaPhrase(via, from string) string {
 	}
 }
 
-// addComment records a held comment, refusing answers to settled asks.
+// addComment records a held comment, refusing an answer that repeats the
+// one already deciding its ask.
 func addComment(basedir string, anchor commentAnchor, quote, body, client string) (rigComment, error) {
 	return addAnswer(basedir, anchor, quote, body, client, "", "")
 }
@@ -316,6 +300,16 @@ func addComment(basedir string, anchor commentAnchor, quote, body, client string
 // addAnswer is addComment with provenance: via names the surface where an ask
 // was answered, and from names the rig that relayed it.
 func addAnswer(basedir string, anchor commentAnchor, quote, body, client, via, from string) (rigComment, error) {
+	var c rigComment
+	err := withDecisionLock(basedir, func() error {
+		var err error
+		c, err = addAnswerLocked(basedir, anchor, quote, body, client, via, from)
+		return err
+	})
+	return c, err
+}
+
+func addAnswerLocked(basedir string, anchor commentAnchor, quote, body, client, via, from string) (rigComment, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return rigComment{}, fmt.Errorf("a comment needs something to say")
@@ -328,8 +322,10 @@ func addAnswer(basedir string, anchor commentAnchor, quote, body, client, via, f
 		if via == "" {
 			via = viaWindow
 		}
-		if s := settledAnswer(existing, anchor.Section); s != nil {
-			return rigComment{}, settledError(s)
+		// A different answer is Paul changing his mind, and goes through
+		// as a correction when it's sent; the same one again is refused now.
+		if cur := currentAnswer(existing, anchor.Section); cur != nil && sameAnswer(cur.Body, body) {
+			return rigComment{}, duplicateError(cur)
 		}
 	}
 	id, err := newCommentID(existing)
@@ -349,14 +345,20 @@ func addAnswer(basedir string, anchor commentAnchor, quote, body, client, via, f
 const maxQuote = 1500
 
 // commentMessage is what the agent reads: what to do with these, then each
-// comment with its id, anchor, the quoted selection, and what was said.
-func commentMessage(cs []rigComment) string {
+// comment with its id, anchor, the quoted selection, and what was said. An
+// answer that changes an earlier one says so first, since the agent may
+// already be acting on the earlier one.
+func commentMessage(cs []rigComment, replaced map[string]*rigComment) string {
 	var b strings.Builder
 	if len(cs) == 1 && cs[0].Via == viaRelay {
 		fmt.Fprintf(&b, "%s relayed Paul's answer to one of your asks, in his words. It's recorded\n", cs[0].From)
 		b.WriteString("as settled, so act on it, then mark it `rig ack ID done`. What he should\n")
 		b.WriteString("read about it goes in the briefing: `recto brief --group \"$RIG_BASEDIR\"`.\n")
-		fmt.Fprintf(&b, "\n[%s] %s\n%s", cs[0].ID, cs[0].Anchor.Label, cs[0].Body)
+		fmt.Fprintf(&b, "\n[%s] %s\n", cs[0].ID, cs[0].Anchor.Label)
+		if old := replaced[cs[0].ID]; old != nil {
+			b.WriteString(correctionNote(old) + "\n")
+		}
+		b.WriteString(cs[0].Body)
 		return b.String()
 	}
 	if len(cs) == 1 {
@@ -383,9 +385,19 @@ func commentMessage(cs []rigComment) string {
 				b.WriteString("> " + line + "\n")
 			}
 		}
+		if old := replaced[c.ID]; old != nil {
+			b.WriteString(correctionNote(old) + "\n")
+		}
 		b.WriteString(c.Body + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// correctionNote tells the agent an answer replaces one it already had.
+func correctionNote(old *rigComment) string {
+	return fmt.Sprintf("PAUL CHANGED HIS ANSWER. It was %q (%s at %s). Stop acting on that: if you already\n"+
+		"started, pause and tell him what was done before going on with his new answer.",
+		answerWords(old), viaPhrase(old.Via, old.From), answerWhen(old))
 }
 
 // webSender is who a comment comes from: the person, by way of the window.
@@ -405,45 +417,95 @@ func sendComments(target rigInfo, ids []string) ([]rigComment, error) {
 }
 
 // sendCommentsFrom is sendComments with an explicit sender, used for relayed
-// answers. Held answers whose asks were settled in the meantime are refused
-// rather than sent; delivered answers settle their asks.
+// answers. It decides each ask's answer under the rig's decision lock.
 func sendCommentsFrom(target rigInfo, ids []string, from rigSender) ([]rigComment, error) {
+	var sent []rigComment
+	err := withDecisionLock(target.Path, func() error {
+		var err error
+		sent, err = sendCommentsLocked(target, ids, from)
+		return err
+	})
+	return sent, err
+}
+
+// sendCommentsLocked delivers what's picked, after sorting out the answers
+// among it. Of several answers to one ask, only the last goes: the earlier
+// ones are Paul changing his mind before sending, so they're dropped rather
+// than handed to the agent to act on. An answer to an ask no longer on the
+// rig's pages, or one repeating the standing answer, is refused and kept, so
+// the window shows why. One that differs from the standing answer goes as a
+// correction. The answers that go out settle their asks.
+func sendCommentsLocked(target rigInfo, ids []string, from rigSender) ([]rigComment, error) {
 	all := readComments(target.Path)
-	var picked, refused []rigComment
-	var reason error
+	var picked []rigComment
+	lastForAsk := map[string]string{}
 	for _, c := range all {
 		sendable := c.State == commentHeld || c.State == commentFailed
 		if !sendable || (len(ids) > 0 && !slices.Contains(ids, c.ID)) {
 			continue
 		}
+		picked = append(picked, c)
 		if c.Anchor.Kind == "ask" {
-			if s := settledAnswer(all, c.Anchor.Section); s != nil {
-				refused, reason = append(refused, c), settledError(s)
+			lastForAsk[c.Anchor.Section] = c.ID
+		}
+	}
+
+	var going []rigComment
+	refused := map[string][]string{} // reason -> ids
+	replaced := map[string]*rigComment{}
+	for _, c := range picked {
+		if c.Anchor.Kind != "ask" {
+			going = append(going, c)
+			continue
+		}
+		if lastForAsk[c.Anchor.Section] != c.ID {
+			if err := appendCommentEvent(target.Path, commentEvent{Type: "discard", ID: c.ID}); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		on, err := askOnPages(target.Path, c.Anchor.Section)
+		switch {
+		case err != nil:
+			reason := fmt.Sprintf("couldn't check the ask is still asked: %v", err)
+			refused[reason] = append(refused[reason], c.ID)
+			continue
+		case !on:
+			reason := fmt.Sprintf("ask %s is no longer on the rig's pages (it was reworded or removed); answer the current version", askName(&c))
+			refused[reason] = append(refused[reason], c.ID)
+			continue
+		}
+		if cur := currentAnswer(all, c.Anchor.Section); cur != nil {
+			if sameAnswer(cur.Body, c.Body) {
+				reason := duplicateError(cur).Error()
+				refused[reason] = append(refused[reason], c.ID)
 				continue
 			}
+			replaced[c.ID] = cur
 		}
-		picked = append(picked, c)
+		going = append(going, c)
 	}
-	if len(refused) > 0 {
-		ev := commentEvent{Type: "send", Error: reason.Error()}
-		for _, c := range refused {
-			ev.IDs = append(ev.IDs, c.ID)
-		}
-		if err := appendCommentEvent(target.Path, ev); err != nil {
+
+	var firstRefusal error
+	for reason, rids := range refused {
+		if err := appendCommentEvent(target.Path, commentEvent{Type: "send", IDs: rids, Error: reason}); err != nil {
 			return nil, err
 		}
+		if firstRefusal == nil {
+			firstRefusal = fmt.Errorf("%s", reason)
+		}
 	}
-	if len(picked) == 0 {
-		if reason != nil {
-			return nil, reason
+	if len(going) == 0 {
+		if firstRefusal != nil {
+			return nil, firstRefusal
 		}
 		return nil, fmt.Errorf("nothing waiting to send")
 	}
-	sent := make([]string, len(picked))
-	for i, c := range picked {
+	sent := make([]string, len(going))
+	for i, c := range going {
 		sent[i] = c.ID
 	}
-	err := deliverComments(target, commentMessage(picked), from)
+	err := deliverComments(target, commentMessage(going, replaced), from)
 	ev := commentEvent{Type: "send", IDs: sent}
 	if err != nil {
 		ev.Error = err.Error()
@@ -452,28 +514,23 @@ func sendCommentsFrom(target rigInfo, ids []string, from rigSender) ([]rigCommen
 		err = fmt.Errorf("delivered, but recording it failed: %w", logErr)
 	}
 	if err == nil {
-		err = settleAnswers(target.Path, picked)
+		err = settleAnswers(target.Path, going, replaced)
 	}
-	return picked, err
+	return going, err
 }
 
-// settleAnswers records `settle` events for delivered ask answers. If one
-// batch holds multiple answers to the same ask, Paul changed his mind before
-// sending, so the last one wins.
-func settleAnswers(basedir string, delivered []rigComment) error {
-	last := map[string]string{}
-	var order []string
+// settleAnswers records delivered answers as the ones now deciding their
+// asks, naming any answer each replaced.
+func settleAnswers(basedir string, delivered []rigComment, replaced map[string]*rigComment) error {
 	for _, c := range delivered {
 		if c.Anchor.Kind != "ask" {
 			continue
 		}
-		if _, seen := last[c.Anchor.Section]; !seen {
-			order = append(order, c.Anchor.Section)
+		ev := commentEvent{Type: "settle", ID: c.ID}
+		if old := replaced[c.ID]; old != nil {
+			ev.Supersedes = old.ID
 		}
-		last[c.Anchor.Section] = c.ID
-	}
-	for _, section := range order {
-		if err := appendCommentEvent(basedir, commentEvent{Type: "settle", ID: last[section]}); err != nil {
+		if err := appendCommentEvent(basedir, ev); err != nil {
 			return fmt.Errorf("delivered, but recording the decision failed: %w", err)
 		}
 	}

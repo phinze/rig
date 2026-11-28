@@ -652,6 +652,9 @@ func postComment(rw http.ResponseWriter, r *http.Request) {
 			jsonError(rw, http.StatusBadGateway, err)
 			return
 		}
+		if c.Anchor.Kind == "ask" {
+			go refreshRexGates(rig.Path)
+		}
 	}
 	writeJSON(rw, http.StatusOK, c)
 }
@@ -674,6 +677,7 @@ func postSendComments(rw http.ResponseWriter, r *http.Request) {
 		jsonError(rw, http.StatusBadGateway, err)
 		return
 	}
+	go refreshRexGates(rig.Path)
 	writeJSON(rw, http.StatusOK, map[string]any{"sent": len(sent)})
 }
 

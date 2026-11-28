@@ -143,7 +143,7 @@ func TestRigInstructionsNameTheCoSAddress(t *testing.T) {
 		"project": {ID: "project-byoi", Kind: "project", Tracker: "linear"},
 	} {
 		got := renderRigInstructions(dir, m)
-		for _, want := range []string{"rig send cos", "`DECIDE`", "`VISIT`", "`DONE`"} {
+		for _, want := range []string{"rig send cos", "`ask ID`", "`do ID`", "DONE <rig>"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s rig should be told about %s:\n%s", name, want, got)
 			}

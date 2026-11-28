@@ -216,26 +216,57 @@ what they should read goes in the rig's briefing (recto brief --group
 	{
 		name:    "answer",
 		group:   "work",
-		usage:   []string{"answer [RIG] ASK ANSWER"},
+		usage:   []string{"answer [RIG] ASK ANSWER [--mark MARK]"},
 		summary: "record Paul's answer to an ask he gave outside the web window",
 		details: `An ask is a fenced "ask ID" block on a rig's Recto pages, and its answer
 is recorded in the rig's comment log beside answers from the window, so
-every surface shows it decided. The first answer settles an ask; any later
-one, from anywhere, is refused with what settled it.
+every surface shows it decided. The first answer settles an ask. The same
+answer again, from anywhere, is refused with what settled it. A different
+answer is Paul changing his mind: it replaces the standing one, and the
+agent is told to stop acting on the old one.
 
 Inside the rig that asked, with no RIG: Paul answered in this rig's pane.
 Record it before acting on it, in his words as one argument
 (rig answer push "go, but skip the docs commit"). It's settled and marked
-handled at once, since you're the one acting on it.
+handled at once. If it changes an earlier answer, the old one is printed:
+stop acting on it, and tell him if you already had.
 
 With RIG: you're relaying Paul's answer to another rig, as the chief of
 staff does when he answers through it. Pass his words, quoted, never your
-own recommendation. The asking rig's agent gets them as a message to act on
-and ack. RIG may be on another host, which records it there.
+own recommendation, and pass --mark with the mark of the version he saw
+(rig ls --format=json shows each open gate's mark), so a question reworded
+since then isn't answered with words meant for the old one. RIG may be on
+another host, which records it there.
 
 ANSWER that names one of the ask's choices is recorded as that choice.
-Fails when the ask isn't on the rig's pages (it was reworded, which makes it
-a new question) or Recto can't list them.`,
+Fails when the ask isn't on the rig's pages, when the id names asks on more
+than one page (pass --mark), or when Recto can't list them.`,
+	},
+	{
+		name:    "gates",
+		group:   "work",
+		usage:   []string{"gates [--hint] [--rex] [--withdraw ASK]"},
+		summary: "list this rig's asks still waiting on Paul",
+		details: `Run inside a rig. Prints each open ask and to-do on the rig's Recto
+pages, one per line: the ones no answer in the comment log has settled.
+Then any ask that left the pages without an answer, which shows as dropped
+until the rig says it withdrew it. rig ls carries the same per rig as
+gates, open_gates and dropped_gates.
+
+--withdraw ASK records that you're dropping an unanswered ask on purpose.
+Run it before deleting the ask from your pages (or after, to clear one
+already shown as dropped). An ask that just disappears looks the same as a
+pane answer nobody recorded.
+
+--hint prints one line meant for the agent, and nothing when no ask is open.
+It's for a UserPromptSubmit hook, so the agent remembers to record an answer
+Paul types in the pane (rig answer).
+
+--rex shows the open asks in Rex as blocked records under gate/ on the
+agent's terminal, so they appear in the session picker and tab headers, and
+clears the ones that are gone. A rig on tmux is left alone. rig answer and
+the window's answers refresh them; keeping them current as asks are written
+takes a Stop hook running this, which rigs don't get by default.`,
 	},
 	{
 		name:    "baseline",

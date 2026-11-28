@@ -57,7 +57,7 @@ func TestSpawnSessionAgents(t *testing.T) {
 	mustMkdir(t, bin)
 	tmuxWrap := fmt.Sprintf("#!/bin/sh\nexec %s -L rig-agent-e2e -f /dev/null \"$@\"\n", realTmux)
 	mustWriteExec(t, filepath.Join(bin, "tmux"), tmuxWrap)
-	mustWriteExec(t, filepath.Join(bin, "recto"), "#!/bin/sh\nwhile :; do sleep 60; done\n")
+	mustWriteExec(t, filepath.Join(bin, "recto"), "#!/bin/sh\nif [ \"$1\" = asks ]; then echo '{\"asks\":[]}'; exit 0; fi\nwhile :; do sleep 60; done\n")
 	for _, name := range []string{"claude", "codex", "agy", "pi"} {
 		marker := filepath.Join(home, name+".args")
 		script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" > %s\nwhile :; do sleep 60; done\n", shellQuote(marker))
@@ -681,7 +681,7 @@ exit 1
 	tmuxWrap := fmt.Sprintf("#!/bin/sh\nexec %s -L rig-e2e-review \"$@\"\n", realTmux)
 	mustWriteExec(t, filepath.Join(bin, "tmux"), tmuxWrap)
 
-	mustWriteExec(t, filepath.Join(bin, "recto"), "#!/bin/sh\ncase $1 in pr|state) exit 0;; esac\nexec sleep infinity\n")
+	mustWriteExec(t, filepath.Join(bin, "recto"), "#!/bin/sh\ncase $1 in pr|state) exit 0;; asks) echo '{\"asks\":[]}'; exit 0;; esac\nexec sleep infinity\n")
 	mustWriteExec(t, filepath.Join(bin, "claude"), "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$HOME/claude.args\"\nexec sleep infinity\n")
 
 	t.Cleanup(func() {
@@ -1390,9 +1390,10 @@ func mustRun(t *testing.T, dir string, env []string, name string, args ...string
 }
 
 // rectoStub stands in for recto in a pane: it hangs so the pane stays open, but
-// answers `recto state forget` at once, since teardown runs that inline and
-// would otherwise wait on the pane command forever.
-const rectoStub = "#!/bin/sh\nif [ \"$1\" = state ]; then exit 0; fi\nexec sleep infinity\n"
+// answers `recto asks` with none, since every board read asks it, and `recto
+// state forget` at once, since teardown runs that inline and would otherwise
+// wait on the pane command forever.
+const rectoStub = "#!/bin/sh\nif [ \"$1\" = asks ]; then echo '{\"asks\":[]}'; exit 0; fi\nif [ \"$1\" = state ]; then exit 0; fi\nexec sleep infinity\n"
 
 func mustOutput(t *testing.T, dir string, env []string, name string, args ...string) string {
 	t.Helper()
