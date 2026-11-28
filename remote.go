@@ -47,7 +47,7 @@ var forwardableVerbs = map[string]bool{
 	"dispatch": true, "wake": true, "resume": true, "park": true,
 	"down": true, "resurrect": true,
 	"up": true, "new": true, "review": true, "project": true, "cos": true,
-	"notify": true,
+	"notify": true, "answer": true,
 }
 
 func forwardable(argv []string) error {

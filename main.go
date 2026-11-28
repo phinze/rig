@@ -75,6 +75,8 @@ func main() {
 		err = runReply(args)
 	case "ack":
 		err = runAck(args)
+	case "answer":
+		err = runAnswer(args)
 	case "messages":
 		err = runMessages(args)
 	case "review":

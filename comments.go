@@ -31,6 +31,12 @@ import (
 // The log is .rig/comments.jsonl, append-only events folded into each
 // comment's current state. Serve and `rig ack` write it from different
 // processes, so each append takes a lock, the same as the message log.
+//
+// Answers to asks live in this log too, anchored to the ask's mark
+// ({kind: "ask", section: mark}). The first delivered answer settles the ask;
+// later answers from any surface are refused with what settled it. Answers
+// given outside the window (in the rig's pane, or relayed by another rig)
+// enter through `rig answer`, so every surface reads one record of decisions.
 
 // commentStates, in the order a request moves through them.
 const (
@@ -39,6 +45,15 @@ const (
 	commentFailed  = "failed" // delivery failed; still sendable
 	commentStarted = "start"
 	commentDone    = "done"
+)
+
+// Surfaces where an ask can be answered. The window and chief-of-staff pages
+// post through serve; pane and relayed answers enter through `rig answer`.
+const (
+	viaWindow = "window"
+	viaCoS    = "cos-page"
+	viaPane   = "pane"
+	viaRelay  = "relay"
 )
 
 // commentAnchor is what a comment is about, as the page described it. Label
@@ -126,7 +141,7 @@ func stampChange(raw json.RawMessage) string {
 type commentEvent struct {
 	V      int            `json:"v"`
 	At     time.Time      `json:"at"`
-	Type   string         `json:"type"` // comment | send | ack | discard
+	Type   string         `json:"type"` // comment | send | ack | discard | settle
 	ID     string         `json:"id,omitempty"`
 	IDs    []string       `json:"ids,omitempty"` // send
 	Anchor *commentAnchor `json:"anchor,omitempty"`
@@ -135,6 +150,8 @@ type commentEvent struct {
 	Client string         `json:"client,omitempty"`
 	State  string         `json:"state,omitempty"` // ack
 	Error  string         `json:"error,omitempty"` // send that failed
+	Via    string         `json:"via,omitempty"`   // an ask's answer: where it was given
+	From   string         `json:"from,omitempty"`  // a relayed answer: the rig that relayed it
 }
 
 // rigComment is one comment folded to where it stands now.
@@ -145,6 +162,9 @@ type rigComment struct {
 	Quote   string        `json:"quote,omitempty"`
 	Body    string        `json:"body"`
 	Error   string        `json:"error,omitempty"` // why the last send failed
+	Via     string        `json:"via,omitempty"`
+	From    string        `json:"from,omitempty"`
+	Settled bool          `json:"settled,omitempty"` // the answer that decided its ask
 	At      time.Time     `json:"at"`
 	Updated time.Time     `json:"updated"`
 }
@@ -200,8 +220,13 @@ func readComments(basedir string) []rigComment {
 			index[ev.ID] = len(out)
 			out = append(out, rigComment{
 				ID: ev.ID, State: commentHeld, Anchor: *ev.Anchor,
-				Quote: ev.Quote, Body: ev.Body, At: ev.At, Updated: ev.At,
+				Quote: ev.Quote, Body: ev.Body, Via: ev.Via, From: ev.From,
+				At: ev.At, Updated: ev.At,
 			})
+		case "settle":
+			if i, ok := index[ev.ID]; ok {
+				out[i].Settled = true
+			}
 		case "send":
 			for _, id := range ev.IDs {
 				if i, ok := index[id]; ok {
@@ -248,8 +273,49 @@ func newCommentID(existing []rigComment) (string, error) {
 	return "", fmt.Errorf("couldn't find a free comment id")
 }
 
-// addComment records a held comment.
+// settledAnswer returns the comment that settled the ask at section, or nil.
+func settledAnswer(cs []rigComment, section string) *rigComment {
+	for i := range cs {
+		c := &cs[i]
+		if c.Settled && c.Anchor.Kind == "ask" && c.Anchor.Section == section {
+			return c
+		}
+	}
+	return nil
+}
+
+// settledError tells a late caller how an ask was already settled, so they
+// see the existing decision instead of recording a second one.
+func settledError(c *rigComment) error {
+	ask := strings.TrimPrefix(c.Anchor.Label, "Ask ")
+	if i := strings.Index(ask, ":"); i > 0 {
+		ask = ask[:i]
+	}
+	return fmt.Errorf("ask %s is already settled: %q %s at %s", ask,
+		strings.TrimPrefix(c.Body, "Choice: "), viaPhrase(c.Via, c.From), c.At.Local().Format("Mon 15:04"))
+}
+
+func viaPhrase(via, from string) string {
+	switch via {
+	case viaPane:
+		return "in the rig's pane"
+	case viaRelay:
+		return "relayed by " + from
+	case viaCoS:
+		return "on the chief of staff page"
+	default:
+		return "in the web window"
+	}
+}
+
+// addComment records a held comment, refusing answers to settled asks.
 func addComment(basedir string, anchor commentAnchor, quote, body, client string) (rigComment, error) {
+	return addAnswer(basedir, anchor, quote, body, client, "", "")
+}
+
+// addAnswer is addComment with provenance: via names the surface where an ask
+// was answered, and from names the rig that relayed it.
+func addAnswer(basedir string, anchor commentAnchor, quote, body, client, via, from string) (rigComment, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return rigComment{}, fmt.Errorf("a comment needs something to say")
@@ -257,16 +323,25 @@ func addComment(basedir string, anchor commentAnchor, quote, body, client string
 	if strings.TrimSpace(anchor.Label) == "" {
 		return rigComment{}, fmt.Errorf("a comment needs an anchor")
 	}
-	id, err := newCommentID(readComments(basedir))
+	existing := readComments(basedir)
+	if anchor.Kind == "ask" {
+		if via == "" {
+			via = viaWindow
+		}
+		if s := settledAnswer(existing, anchor.Section); s != nil {
+			return rigComment{}, settledError(s)
+		}
+	}
+	id, err := newCommentID(existing)
 	if err != nil {
 		return rigComment{}, err
 	}
 	stampDiffAnchor(basedir, &anchor, quote)
-	ev := commentEvent{Type: "comment", ID: id, Anchor: &anchor, Quote: quote, Body: body, Client: client, At: time.Now()}
+	ev := commentEvent{Type: "comment", ID: id, Anchor: &anchor, Quote: quote, Body: body, Client: client, Via: via, From: from, At: time.Now()}
 	if err := appendCommentEvent(basedir, ev); err != nil {
 		return rigComment{}, err
 	}
-	return rigComment{ID: id, State: commentHeld, Anchor: anchor, Quote: quote, Body: body, At: ev.At, Updated: ev.At}, nil
+	return rigComment{ID: id, State: commentHeld, Anchor: anchor, Quote: quote, Body: body, Via: via, From: from, At: ev.At, Updated: ev.At}, nil
 }
 
 // maxQuote keeps one long selection from drowning the comments around it.
@@ -277,6 +352,13 @@ const maxQuote = 1500
 // comment with its id, anchor, the quoted selection, and what was said.
 func commentMessage(cs []rigComment) string {
 	var b strings.Builder
+	if len(cs) == 1 && cs[0].Via == viaRelay {
+		fmt.Fprintf(&b, "%s relayed Paul's answer to one of your asks, in his words. It's recorded\n", cs[0].From)
+		b.WriteString("as settled, so act on it, then mark it `rig ack ID done`. What he should\n")
+		b.WriteString("read about it goes in the briefing: `recto brief --group \"$RIG_BASEDIR\"`.\n")
+		fmt.Fprintf(&b, "\n[%s] %s\n%s", cs[0].ID, cs[0].Anchor.Label, cs[0].Body)
+		return b.String()
+	}
 	if len(cs) == 1 {
 		b.WriteString("Paul sent a comment from the web window, on something he selected there.\n")
 	} else {
@@ -311,29 +393,57 @@ func commentMessage(cs []rigComment) string {
 var webSender = rigSender{name: "Paul (web window)", addr: "web"}
 
 // deliverComments is the transport, swapped out in tests.
-var deliverComments = func(target rigInfo, text string) error {
-	return deliverRigMessage(target, text, "", webSender)
+var deliverComments = func(target rigInfo, text string, from rigSender) error {
+	return deliverRigMessage(target, text, "", from)
 }
 
-// sendComments delivers the given comments as one message, or every sendable
-// one when ids is empty, and records the outcome either way: a failed send
-// stays visible and can be retried.
+// sendComments delivers the given comments as one message from the window,
+// or every sendable one when ids is empty, and records the outcome either
+// way: a failed send stays visible and can be retried.
 func sendComments(target rigInfo, ids []string) ([]rigComment, error) {
-	var picked []rigComment
-	for _, c := range readComments(target.Path) {
+	return sendCommentsFrom(target, ids, webSender)
+}
+
+// sendCommentsFrom is sendComments with an explicit sender, used for relayed
+// answers. Held answers whose asks were settled in the meantime are refused
+// rather than sent; delivered answers settle their asks.
+func sendCommentsFrom(target rigInfo, ids []string, from rigSender) ([]rigComment, error) {
+	all := readComments(target.Path)
+	var picked, refused []rigComment
+	var reason error
+	for _, c := range all {
 		sendable := c.State == commentHeld || c.State == commentFailed
-		if sendable && (len(ids) == 0 || slices.Contains(ids, c.ID)) {
-			picked = append(picked, c)
+		if !sendable || (len(ids) > 0 && !slices.Contains(ids, c.ID)) {
+			continue
+		}
+		if c.Anchor.Kind == "ask" {
+			if s := settledAnswer(all, c.Anchor.Section); s != nil {
+				refused, reason = append(refused, c), settledError(s)
+				continue
+			}
+		}
+		picked = append(picked, c)
+	}
+	if len(refused) > 0 {
+		ev := commentEvent{Type: "send", Error: reason.Error()}
+		for _, c := range refused {
+			ev.IDs = append(ev.IDs, c.ID)
+		}
+		if err := appendCommentEvent(target.Path, ev); err != nil {
+			return nil, err
 		}
 	}
 	if len(picked) == 0 {
+		if reason != nil {
+			return nil, reason
+		}
 		return nil, fmt.Errorf("nothing waiting to send")
 	}
 	sent := make([]string, len(picked))
 	for i, c := range picked {
 		sent[i] = c.ID
 	}
-	err := deliverComments(target, commentMessage(picked))
+	err := deliverComments(target, commentMessage(picked), from)
 	ev := commentEvent{Type: "send", IDs: sent}
 	if err != nil {
 		ev.Error = err.Error()
@@ -341,7 +451,33 @@ func sendComments(target rigInfo, ids []string) ([]rigComment, error) {
 	if logErr := appendCommentEvent(target.Path, ev); logErr != nil && err == nil {
 		err = fmt.Errorf("delivered, but recording it failed: %w", logErr)
 	}
+	if err == nil {
+		err = settleAnswers(target.Path, picked)
+	}
 	return picked, err
+}
+
+// settleAnswers records `settle` events for delivered ask answers. If one
+// batch holds multiple answers to the same ask, Paul changed his mind before
+// sending, so the last one wins.
+func settleAnswers(basedir string, delivered []rigComment) error {
+	last := map[string]string{}
+	var order []string
+	for _, c := range delivered {
+		if c.Anchor.Kind != "ask" {
+			continue
+		}
+		if _, seen := last[c.Anchor.Section]; !seen {
+			order = append(order, c.Anchor.Section)
+		}
+		last[c.Anchor.Section] = c.ID
+	}
+	for _, section := range order {
+		if err := appendCommentEvent(basedir, commentEvent{Type: "settle", ID: last[section]}); err != nil {
+			return fmt.Errorf("delivered, but recording the decision failed: %w", err)
+		}
+	}
+	return nil
 }
 
 // discardComment drops a comment that hasn't gone out.

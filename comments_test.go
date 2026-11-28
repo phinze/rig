@@ -14,9 +14,11 @@ func TestCommentsHoldSendAndAck(t *testing.T) {
 	basedir := webRig(t)
 	rig := rigInfo{ID: "ALPHA-1", Slug: "alpha", Path: basedir}
 	var delivered []string
-	deliverComments = func(_ rigInfo, text string) error { delivered = append(delivered, text); return nil }
+	deliverComments = func(_ rigInfo, text string, _ rigSender) error { delivered = append(delivered, text); return nil }
 	t.Cleanup(func() {
-		deliverComments = func(target rigInfo, text string) error { return deliverRigMessage(target, text, "", webSender) }
+		deliverComments = func(target rigInfo, text string, from rigSender) error {
+			return deliverRigMessage(target, text, "", from)
+		}
 	})
 
 	a, err := addComment(basedir, commentAnchor{Kind: "diff", Repo: "one", Path: "x.go", Start: 3, End: 5, Label: "one/x.go:3-5"}, "line three\nline four", "why this?", "mac")
@@ -68,14 +70,16 @@ func TestFailedSendStaysVisibleAndRetries(t *testing.T) {
 	basedir := webRig(t)
 	rig := rigInfo{ID: "ALPHA-1", Slug: "alpha", Path: basedir}
 	fail := true
-	deliverComments = func(rigInfo, string) error {
+	deliverComments = func(rigInfo, string, rigSender) error {
 		if fail {
 			return errors.New("agent not running")
 		}
 		return nil
 	}
 	t.Cleanup(func() {
-		deliverComments = func(target rigInfo, text string) error { return deliverRigMessage(target, text, "", webSender) }
+		deliverComments = func(target rigInfo, text string, from rigSender) error {
+			return deliverRigMessage(target, text, "", from)
+		}
 	})
 
 	c, _ := addComment(basedir, commentAnchor{Kind: "text", Label: "x"}, "", "hello", "")

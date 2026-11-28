@@ -623,13 +623,25 @@ func postComment(rw http.ResponseWriter, r *http.Request) {
 		Quote  string        `json:"quote"`
 		Body   string        `json:"body"`
 		Client string        `json:"client"`
+		Via    string        `json:"via"`
 		Send   bool          `json:"send"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 64<<10)).Decode(&in); err != nil {
 		jsonError(rw, http.StatusBadRequest, err)
 		return
 	}
-	c, err := addComment(rig.Path, in.Anchor, in.Quote, in.Body, in.Client)
+	// The window says which of its pages an answer came from; the pane and
+	// relays aren't the window's to claim.
+	switch in.Via {
+	case "", viaWindow, viaCoS:
+	default:
+		jsonError(rw, http.StatusBadRequest, fmt.Errorf("the window answers from %s or %s, not %q", viaWindow, viaCoS, in.Via))
+		return
+	}
+	if in.Anchor.Kind != "ask" {
+		in.Via = ""
+	}
+	c, err := addAnswer(rig.Path, in.Anchor, in.Quote, in.Body, in.Client, in.Via, "")
 	if err != nil {
 		jsonError(rw, http.StatusBadRequest, err)
 		return

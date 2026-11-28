@@ -477,7 +477,10 @@ body.keys #keys { display: flex; }
       const to = rig || slug;
       trayErr.style.display = 'none';
       try {
-        await api('POST', 'v1/comments/' + encodeURIComponent(to), { ...comment, client: (latest && latest.client) || 'web' });
+        // An answer given for another rig is one given on the chief of
+        // staff's page, the only page that gathers them.
+        const via = comment.anchor && comment.anchor.kind === 'ask' ? (rig ? 'cos-page' : 'window') : '';
+        await api('POST', 'v1/comments/' + encodeURIComponent(to), { ...comment, via, client: (latest && latest.client) || 'web' });
       } catch (err) { fail(err); }
       if (rig) loadPeers(slug); else load(slug);
     }

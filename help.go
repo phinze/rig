@@ -214,6 +214,30 @@ what they should read goes in the rig's briefing (recto brief --group
 "$RIG_BASEDIR"), gathered in one place rather than scattered across replies.`,
 	},
 	{
+		name:    "answer",
+		group:   "work",
+		usage:   []string{"answer [RIG] ASK ANSWER"},
+		summary: "record Paul's answer to an ask he gave outside the web window",
+		details: `An ask is a fenced "ask ID" block on a rig's Recto pages, and its answer
+is recorded in the rig's comment log beside answers from the window, so
+every surface shows it decided. The first answer settles an ask; any later
+one, from anywhere, is refused with what settled it.
+
+Inside the rig that asked, with no RIG: Paul answered in this rig's pane.
+Record it before acting on it, in his words as one argument
+(rig answer push "go, but skip the docs commit"). It's settled and marked
+handled at once, since you're the one acting on it.
+
+With RIG: you're relaying Paul's answer to another rig, as the chief of
+staff does when he answers through it. Pass his words, quoted, never your
+own recommendation. The asking rig's agent gets them as a message to act on
+and ack. RIG may be on another host, which records it there.
+
+ANSWER that names one of the ask's choices is recorded as that choice.
+Fails when the ask isn't on the rig's pages (it was reworded, which makes it
+a new question) or Recto can't list them.`,
+	},
+	{
 		name:    "baseline",
 		group:   "work",
 		usage:   []string{"baseline [REPO...] [--at REV]"},
@@ -508,9 +532,7 @@ func runHelp(args []string, w io.Writer) error {
 }
 
 func printIndex(w io.Writer) {
-	fmt.Fprintln(w, "rig: one workspace per task (tmux/rex session, jj workspaces, agent)")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "usage: rig COMMAND [ARGS]")
+	fmt.Fprintln(w, "rig COMMAND [ARGS]: one workspace per task (tmux/rex session, jj workspaces, agent)")
 	width := 0
 	for _, c := range commands {
 		width = max(width, len(c.name))

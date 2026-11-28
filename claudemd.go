@@ -244,6 +244,10 @@ func writeWebWindowBullets(b *strings.Builder) {
 	b.WriteString("  `ask ID` block he answers in place), what his comments turned into, and where\n")
 	b.WriteString("  things stand. Rewrite it rather than append to it, whenever you finish\n")
 	b.WriteString("  something he asked for or reach a decision that's his.\n")
+	b.WriteString("- When Paul answers an ask in this pane instead, record it before acting on\n")
+	b.WriteString("  it: `rig answer ID \"<his words>\"`. That marks the ask decided on every\n")
+	b.WriteString("  surface. If he already answered it somewhere else, it refuses and says how;\n")
+	b.WriteString("  go with that first answer, and tell him they differ if they do.\n")
 	b.WriteString("- His comments from the window arrive as one message, an id per comment. Mark\n")
 	b.WriteString("  each with `rig ack ID start`, then `rig ack ID done`. What he should read\n")
 	b.WriteString("  goes in the briefing, gathered, not in a reply per comment.\n")
@@ -260,9 +264,10 @@ func writeCoSBullet(b *strings.Builder) {
 	b.WriteString("  send cos one line that starts with a label: `DECIDE` (a yes/no Paul can\n")
 	b.WriteString("  answer through cos, which batches them), `VISIT` (Paul needs to come to this\n")
 	b.WriteString("  pane; cos lists it without retelling it), or `DONE` (finished; cos logs it).\n")
-	b.WriteString("  A safety gate still waits on Paul, and his go counts whether it arrives in\n")
-	b.WriteString("  this pane or relayed through cos, whichever comes first. Cos's own judgment\n")
-	b.WriteString("  is not a go.\n")
+	b.WriteString("  When the gate is an ask in your briefing, name its id in the line, so cos\n")
+	b.WriteString("  can record his answer against it. A safety gate still waits on Paul, and\n")
+	b.WriteString("  the first answer he gives settles it, in this pane, the window, or relayed\n")
+	b.WriteString("  through cos. Cos's own judgment is not a go.\n")
 }
 
 func renderCoSRigInstructions(basedir string, m manifest) string {
