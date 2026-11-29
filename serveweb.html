@@ -420,10 +420,13 @@ body.keys #keys { display: flex; }
     const slug = shown && shown.rig;
     const cs = (slug && lists.get(slug)) || [];
     const held = cs.filter((c) => c.state === 'held' || c.state === 'failed');
+    // Answers have their own bar on the page; the header counts comments.
+    const heldComments = held.filter((c) => c.anchor.kind !== 'ask');
     // A send error stands until a send gets through.
     if (!cs.some((c) => c.state === 'failed') && trayErr.dataset.kind === 'send') trayErr.style.display = 'none';
-    label(trayBtn, held.length ? held.length + ' held' : 'comments', ICON.comments + (held.length ? '<b>' + held.length + '</b>' : ''));
-    trayBtn.classList.toggle('held', held.length > 0);
+    const n = heldComments.length;
+    label(trayBtn, n ? n + ' held' : 'comments', ICON.comments + (n ? '<b>' + n + '</b>' : ''));
+    trayBtn.classList.toggle('held', n > 0);
     trayBtn.style.display = slug ? 'inline-flex' : 'none';
     const open = (slug && asks.get(slug)) || 0;
     needs.style.display = open ? 'inline-flex' : 'none';
@@ -436,7 +439,8 @@ body.keys #keys { display: flex; }
       return;
     }
     const groups = [
-      ['waiting to send', held],
+      ['answers ready to send', held.filter((c) => c.anchor.kind === 'ask')],
+      ['waiting to send', heldComments],
       ['with the agent', cs.filter((c) => c.state === 'sent' || c.state === 'start')],
       ['handled', cs.filter((c) => c.state === 'done').slice(-10).reverse()],
     ];
@@ -483,8 +487,21 @@ body.keys #keys { display: flex; }
         // staff's page, the only page that gathers them.
         const via = comment.anchor && comment.anchor.kind === 'ask' ? (rig ? 'cos-page' : 'window') : '';
         await api('POST', 'v1/comments/' + encodeURIComponent(to), { ...comment, via, client: (latest && latest.client) || 'web' });
+        if (!rig && e.data.sendAsks) await sendAsks(slug);
       } catch (err) { fail(err); }
       if (rig) loadPeers(slug); else load(slug);
+    }
+    // The page's answers bar: send this rig's held answers, and nothing else.
+    if (e.data && e.data.sendAsks === true && !e.data.comment) {
+      await sendAsks(slug);
+      load(slug);
+    }
+    // An answer taken back from its card, to be changed before it's sent.
+    if (e.data && typeof e.data.discard === 'string') {
+      try {
+        await api('POST', 'v1/comments/' + encodeURIComponent(slug) + '/' + encodeURIComponent(e.data.discard) + '/discard', {});
+      } catch (err) { fail(err); }
+      load(slug);
     }
     // A page's held answers to another rig's asks, sent as one message.
     if (e.data && typeof e.data.sendRig === 'string' && Array.isArray(e.data.ids)) {
@@ -505,6 +522,18 @@ body.keys #keys { display: flex; }
       }
     }
   });
+
+  // A rig's held answers to its asks go as one message, leaving held comments
+  // in the tray. Read fresh, since the answer that prompted it was just added.
+  async function sendAsks(slug) {
+    trayErr.style.display = 'none';
+    try {
+      const cs = (await api('GET', 'v1/comments/' + encodeURIComponent(slug))).comments || [];
+      const ids = cs.filter((c) => c.anchor.kind === 'ask' && (c.state === 'held' || c.state === 'failed')).map((c) => c.id);
+      // No ids would mean every held comment to the send route.
+      if (ids.length) await api('POST', 'v1/comments/' + encodeURIComponent(slug) + '/send', { ids });
+    } catch (err) { fail(err, 'send'); }
+  }
 
   sendAll.addEventListener('click', async () => {
     const slug = shown && shown.rig;
