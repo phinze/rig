@@ -95,6 +95,9 @@ func TestFrontSocketGatesOnTheForwardedCaller(t *testing.T) {
 	if code := do("GET", "/v1/sibling", "100.64.0.5", nil); code != http.StatusOK {
 		t.Fatalf("an allowed caller: got %d", code)
 	}
+	if code := do("GET", "/apple-touch-icon.png", "100.64.0.5", nil); code != http.StatusOK {
+		t.Fatalf("the installed app's icon passes the front: got %d", code)
+	}
 	if code := do("POST", "/v1/exec", "100.64.0.5", nil); code != http.StatusNotFound {
 		t.Fatalf("only the window's routes pass the front: got %d", code)
 	}

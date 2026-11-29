@@ -40,6 +40,13 @@ import (
 //go:embed serveweb.html
 var serveFrameHTML []byte
 
+// serveIconPNG is the window's icon for an installed web app: a big rig,
+// keeping on truckin', in the window's own palette. Without one, Safari letters a tile from the
+// page title, which changes with every rig.
+//
+//go:embed serveweb-icon.png
+var serveIconPNG []byte
+
 // webFocus is what /v1/focus sends: the rig on screen, or the bare session
 // when the app is showing something that isn't a rig. Error is set while the
 // focus stream itself is broken, so the frame can say so instead of holding
@@ -350,6 +357,12 @@ func (w *serveWeb) mount(h *http.ServeMux, g *serveGate) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		rw.Header().Set("Cache-Control", "no-store")
 		_, _ = rw.Write(serveFrameHTML)
+	}))
+	// iOS also asks for this path on its own, so the icon lives here.
+	h.HandleFunc("GET /apple-touch-icon.png", gated(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Content-Type", "image/png")
+		rw.Header().Set("Cache-Control", "max-age=86400")
+		_, _ = rw.Write(serveIconPNG)
 	}))
 	h.HandleFunc("GET /v1/focus", gated(w.serveFocus))
 	h.HandleFunc("GET /v1/sibling", gated(w.serveSibling))

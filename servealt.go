@@ -189,7 +189,7 @@ func windowRoutesOnly(h http.Handler) http.Handler {
 
 // windowRoute reports whether p is one of the web window's own routes.
 func windowRoute(p string) bool {
-	if p == "/" || p == "/v1/focus" || p == "/v1/sibling" || p == "/v1/rigs" {
+	if p == "/" || p == "/apple-touch-icon.png" || p == "/v1/focus" || p == "/v1/sibling" || p == "/v1/rigs" {
 		return true
 	}
 	for _, prefix := range []string{"/v1/comments/", "/v1/show/", "/v1/surface/", "/v1/baseline/"} {
